@@ -1,0 +1,186 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Weather Aggregation API
+
+Globals:
+  Function:
+    Timeout: 10
+
+Resources:
+  WeatherApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: prod
+      Auth:
+        ApiKeyRequired: false
+      Cors:
+        AllowMethods: "'GET,POST,OPTIONS'"
+        AllowHeaders: "'Content-Type,x-api-key'"
+        AllowOrigin: "'*'"
+      CacheClusterEnabled: true
+      CacheClusterSize: '0.5'
+      MethodSettings:
+        - ResourcePath: "/*"
+          HttpMethod: "*"
+          ThrottlingBurstLimit: 10
+          ThrottlingRateLimit: 5
+          CachingEnabled: true
+          CacheTtlInSeconds: 300
+
+  WeatherFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: hello_world/
+      Handler: app.lambda_handler
+      Runtime: python3.14
+      Architectures:
+        - x86_64
+      Environment:
+        Variables:
+          WEATHER_API_KEY: '{{resolve:ssm:/weather-api/weatherapi-key}}'
+          OPENWEATHER_API_KEY: '{{resolve:ssm:/weather-api/openweather-key}}'
+      Events:
+        WeatherEndpoint:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WeatherApi
+            Path: /weather
+            Method: get
+            RequestParameters:
+              - method.request.querystring.location:
+                  Required: false
+                  Caching: true
+              - method.request.querystring.provider:
+                  Required: false
+                  Caching: true
+
+  UsersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: weather-api-users
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: email
+          AttributeType: S
+      KeySchema:
+        - AttributeName: email
+          KeyType: HASH
+
+  SignupFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: signup/
+      Handler: app.lambda_handler
+      Runtime: python3.14
+      Architectures:
+        - x86_64
+      Environment:
+        Variables:
+          FREE_PLAN_NAME: free-tier
+          USERS_TABLE: !Ref UsersTable
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref UsersTable
+        - Statement:
+            - Effect: Allow
+              Action: apigateway:GET
+              Resource: !Sub "arn:aws:apigateway:${AWS::Region}::/usageplans"
+            - Effect: Allow
+              Action: apigateway:POST
+              Resource: !Sub "arn:aws:apigateway:${AWS::Region}::/apikeys"
+            - Effect: Allow
+              Action: apigateway:POST
+              Resource: !Sub "arn:aws:apigateway:${AWS::Region}::/usageplans/*/keys"
+      Events:
+        SignupEndpoint:
+          Type: Api
+          Properties:
+            RestApiId: !Ref WeatherApi
+            Path: /signup
+            Method: post
+
+  FreeUsagePlan:
+    Type: AWS::ApiGateway::UsagePlan
+    DependsOn: WeatherApiprodStage
+    Properties:
+      UsagePlanName: free-tier
+      Throttle:
+        BurstLimit: 5
+        RateLimit: 2
+      Quota:
+        Limit: 100
+        Period: DAY
+      ApiStages:
+        - ApiId: !Ref WeatherApi
+          Stage: prod
+
+  PremiumUsagePlan:
+    Type: AWS::ApiGateway::UsagePlan
+    DependsOn: WeatherApiprodStage
+    Properties:
+      UsagePlanName: premium-tier
+      Throttle:
+        BurstLimit: 20
+        RateLimit: 10
+      Quota:
+        Limit: 10000
+        Period: DAY
+      ApiStages:
+        - ApiId: !Ref WeatherApi
+          Stage: prod
+
+  ErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: weather-api-errors
+      AlarmDescription: "Triggers when Lambda errors exceed threshold"
+      MetricName: Errors
+      Namespace: AWS/Lambda
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanThreshold
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref WeatherFunction
+
+  LatencyAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: weather-api-latency
+      AlarmDescription: "Triggers when Lambda duration exceeds 8 seconds"
+      MetricName: Duration
+      Namespace: AWS/Lambda
+      Statistic: Average
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 8000
+      ComparisonOperator: GreaterThanThreshold
+      Dimensions:
+        - Name: FunctionName
+          Value: !Ref WeatherFunction
+
+  ThrottleAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: weather-api-throttles
+      AlarmDescription: "Triggers when requests are being throttled"
+      MetricName: ThrottledRequests
+      Namespace: AWS/ApiGateway
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 10
+      ComparisonOperator: GreaterThanThreshold
+      Dimensions:
+        - Name: ApiName
+          Value: !Ref WeatherApi
+
+Outputs:
+  WeatherApiUrl:
+    Description: "API Gateway endpoint URL"
+    Value: !Sub "https://${WeatherApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/prod/weather"
+  SignupApiUrl:
+    Description: "Signup endpoint URL"
+    Value: !Sub "https://${WeatherApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/prod/signup"

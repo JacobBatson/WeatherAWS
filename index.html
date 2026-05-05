@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Weather Aggregator</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #0f172a;
+      color: #f1f5f9;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 2rem;
+    }
+
+    h1 {
+      font-size: 2rem;
+      font-weight: 600;
+      margin-bottom: 0.5rem;
+      color: #f8fafc;
+    }
+
+    p.subtitle {
+      color: #94a3b8;
+      margin-bottom: 2rem;
+      font-size: 0.95rem;
+    }
+
+    .search-box {
+      display: flex;
+      gap: 0.5rem;
+      width: 100%;
+      max-width: 480px;
+      margin-bottom: 2rem;
+    }
+
+    input, select {
+      flex: 1;
+      padding: 0.75rem 1rem;
+      border-radius: 8px;
+      border: 1px solid #334155;
+      background: #1e293b;
+      color: #f1f5f9;
+      font-size: 1rem;
+      outline: none;
+    }
+
+    input:focus, select:focus {
+      border-color: #6366f1;
+    }
+
+    select {
+      flex: 0 0 auto;
+      cursor: pointer;
+    }
+
+    button {
+      padding: 0.75rem 1.5rem;
+      border-radius: 8px;
+      border: none;
+      background: #6366f1;
+      color: white;
+      font-size: 1rem;
+      cursor: pointer;
+      font-weight: 500;
+    }
+
+    button:hover { background: #4f46e5; }
+    button:disabled { background: #334155; cursor: not-allowed; }
+
+    .card {
+      background: #1e293b;
+      border-radius: 16px;
+      padding: 2rem;
+      width: 100%;
+      max-width: 480px;
+      border: 1px solid #334155;
+    }
+
+    .location-name {
+      font-size: 1.5rem;
+      font-weight: 600;
+      margin-bottom: 0.25rem;
+    }
+
+    .condition {
+      color: #94a3b8;
+      font-size: 0.95rem;
+      margin-bottom: 1.5rem;
+      text-transform: capitalize;
+    }
+
+    .temp {
+      font-size: 4rem;
+      font-weight: 700;
+      color: #6366f1;
+      margin-bottom: 1.5rem;
+    }
+
+    .stats {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+      margin-bottom: 1.5rem;
+    }
+
+    .stat {
+      background: #0f172a;
+      border-radius: 10px;
+      padding: 1rem;
+    }
+
+    .stat-label {
+      font-size: 0.75rem;
+      color: #64748b;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 0.25rem;
+    }
+
+    .stat-value {
+      font-size: 1.25rem;
+      font-weight: 600;
+    }
+
+    .sources {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+
+    .source-badge {
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 20px;
+      padding: 0.25rem 0.75rem;
+      font-size: 0.75rem;
+      color: #94a3b8;
+    }
+
+    .cached-badge {
+      display: inline-block;
+      background: #14532d;
+      color: #86efac;
+      border-radius: 20px;
+      padding: 0.25rem 0.75rem;
+      font-size: 0.75rem;
+      margin-bottom: 1rem;
+    }
+
+    .error {
+      background: #450a0a;
+      border: 1px solid #7f1d1d;
+      color: #fca5a5;
+      border-radius: 10px;
+      padding: 1rem;
+      width: 100%;
+      max-width: 480px;
+      text-align: center;
+    }
+
+    .loading {
+      color: #94a3b8;
+      font-size: 0.95rem;
+    }
+
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+
+  <h1>Weather Aggregator</h1>
+  <p class="subtitle">Real-time data from 3 providers · Powered by AWS Lambda</p>
+
+  <div class="search-box">
+    <input type="text" id="location-input" placeholder="Enter a city e.g. London" />
+    <select id="provider-select">
+      <option value="all">All (averaged)</option>
+      <option value="weatherapi">WeatherAPI</option>
+      <option value="openmeteo">Open-Meteo</option>
+      <option value="openweathermap">OpenWeatherMap</option>
+    </select>
+    <button id="search-btn" onclick="getWeather()">Search</button>
+  </div>
+
+  <p id="loading" class="loading hidden">Fetching weather data...</p>
+  <div id="error" class="error hidden"></div>
+
+  <div id="card" class="card hidden">
+    <div id="cached-badge" class="cached-badge hidden">Cached response</div>
+    <div id="location-name" class="location-name"></div>
+    <div id="condition" class="condition"></div>
+    <div id="temp" class="temp"></div>
+    <div class="stats">
+      <div class="stat">
+        <div class="stat-label">Humidity</div>
+        <div id="humidity" class="stat-value"></div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Wind</div>
+        <div id="wind" class="stat-value"></div>
+      </div>
+    </div>
+    <div id="sources" class="sources"></div>
+  </div>
+
+  <script>
+    const API_URL = 'https://d6hg397ame.execute-api.us-east-1.amazonaws.com/prod/weather';
+
+    document.getElementById('location-input').addEventListener('keypress', function(e) {
+      if (e.key === 'Enter') getWeather();
+    });
+
+    async function getWeather() {
+      const location = document.getElementById('location-input').value.trim();
+      if (!location) return;
+
+      const btn = document.getElementById('search-btn');
+      btn.disabled = true;
+
+      document.getElementById('loading').classList.remove('hidden');
+      document.getElementById('card').classList.add('hidden');
+      document.getElementById('error').classList.add('hidden');
+
+      const provider = document.getElementById('provider-select').value;
+
+      try {
+        const response = await fetch(`${API_URL}?location=${encodeURIComponent(location)}&provider=${provider}`);
+        const data = await response.json();
+
+        if (!response.ok) throw new Error(data.message || 'Something went wrong');
+
+        document.getElementById('location-name').textContent = data.location;
+        document.getElementById('condition').textContent = data.condition ?? 'N/A';
+        const tempF = (data.temperature_c * 9 / 5 + 32).toFixed(1);
+        document.getElementById('temp').textContent = `${tempF}°F`;
+        document.getElementById('humidity').textContent = data.humidity_pct != null ? `${data.humidity_pct}%` : 'N/A';
+        document.getElementById('wind').textContent = `${data.wind_kph} km/h`;
+
+        const sourcesEl = document.getElementById('sources');
+        sourcesEl.innerHTML = data.sources.map(s => `<span class="source-badge">${s}</span>`).join('');
+
+        const cachedBadge = document.getElementById('cached-badge');
+        if (data.cached) {
+          cachedBadge.classList.remove('hidden');
+        } else {
+          cachedBadge.classList.add('hidden');
+        }
+
+        document.getElementById('card').classList.remove('hidden');
+
+      } catch (err) {
+        document.getElementById('error').textContent = `Error: ${err.message}`;
+        document.getElementById('error').classList.remove('hidden');
+      } finally {
+        document.getElementById('loading').classList.add('hidden');
+        btn.disabled = false;
+      }
+    }
+  </script>
+
+</body>
+</html>
